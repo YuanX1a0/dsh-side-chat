@@ -12,8 +12,6 @@ window.__ModuleLoader__.load({
     // Every side chat Session id starts with this prefix. The Host uses it to
     // recognize side chats when a persisted Session is resumed after a restart.
     const SIDE_SESSION_PREFIX = 'sidechat-'
-    // A main Session may own at most this many side chats.
-    const MAX_SIDE_CHATS = 3
     // A resource address (not a transient content key) so the right-sidebar
     // layout restores the tab when the main Session is opened again.
     const ADDRESS_PREFIX = 'dsh-resource://dsh-side-chat/session/'
@@ -30,9 +28,6 @@ window.__ModuleLoader__.load({
       'selection.aria': '在右侧栏打开侧聊，并引用所选内容',
       'tab.title': '侧聊',
       'tab.titleIndexed': '侧聊 {index}',
-      'bar.chatsAria': '当前主会话的侧聊',
-      'bar.new': '＋ 新侧聊',
-      'bar.newTitle': '新建侧聊（最多 3 个）',
       'guide.title': '新建侧聊',
       'guide.description': '在右侧栏打开一个侧聊（最多 3 个）',
       'page.loading': '正在创建侧聊…',
@@ -44,7 +39,6 @@ window.__ModuleLoader__.load({
       'error.missing': '侧聊会话信息缺失，请关闭此标签后重试。',
       'toast.openFailed': '侧聊打开失败，请稍后重试。',
       'toast.insertFailed': '引用未能放入侧聊输入框，请重试。',
-      'toast.limit': '最多 3 个侧聊，已达上限。',
       'toast.limitContinue': '已有 3 个侧聊，已打开最近的一个。',
       'placeholder': '基于所选内容继续追问…',
     }
@@ -54,9 +48,6 @@ window.__ModuleLoader__.load({
       'selection.aria': 'Open a side chat in the right sidebar with the selected text quoted',
       'tab.title': 'Side chat',
       'tab.titleIndexed': 'Side chat {index}',
-      'bar.chatsAria': 'Side chats of this conversation',
-      'bar.new': '+ New side chat',
-      'bar.newTitle': 'New side chat (up to 3)',
       'guide.title': 'New side chat',
       'guide.description': 'Open a side chat in the right sidebar (up to 3)',
       'page.loading': 'Creating side chat…',
@@ -68,7 +59,6 @@ window.__ModuleLoader__.load({
       'error.missing': 'The side-chat session information is missing. Close this tab and try again.',
       'toast.openFailed': 'Could not open the side chat. Try again in a moment.',
       'toast.insertFailed': 'The quote could not be placed in the side-chat composer. Try again.',
-      'toast.limit': 'You can have at most 3 side chats.',
       'toast.limitContinue': 'You already have 3 side chats; opened the most recent one.',
       'placeholder': 'Ask about the selected text…',
     }
@@ -247,48 +237,6 @@ window.__ModuleLoader__.load({
       }, busy ? t('selection.opening') : t('selection.action'))
     }
 
-    // ---- Side-chat switcher bar (top of each side-chat tab) ----------------
-    function SideChatBar({ mainId, currentSideSessionId, sideChatApi, t }) {
-      const ids = useSideChatList(mainId)
-      useEffect(() => {
-        if (typeof mainId === 'string') void sideChatApi.refreshList(mainId)
-      }, [mainId, sideChatApi])
-      if (typeof mainId !== 'string') return null
-      const count = ids.length
-      const atLimit = count >= MAX_SIDE_CHATS
-      const create = () => {
-        if (atLimit) { showToast(t('toast.limit')); return }
-        void sideChatApi.createNewSideChat(mainId).catch((error) => {
-          console.warn('[dsh-side-chat] creating a side chat failed:', error)
-          showToast(t('toast.openFailed'))
-        })
-      }
-      return h('div', { className: 'dsh-side-chat-bar', 'data-dsh-side-chat-bar': '' },
-        ids.length === 0 ? null : h('div', {
-          className: 'dsh-side-chat-chips', role: 'group', 'aria-label': t('bar.chatsAria'),
-        }, ids.map((id, index) => {
-          const current = id === currentSideSessionId
-          return h('button', {
-            key: id,
-            type: 'button',
-            className: `dsh-side-chat-chip${current ? ' dsh-side-chat-chip-active' : ''}`,
-            'data-dsh-side-chat-chip': '',
-            'aria-current': current ? 'page' : undefined,
-            disabled: current,
-            onClick: () => { if (!current) sideChatApi.switchSideChat(mainId, id) },
-          }, t('tab.titleIndexed', { index: index + 1 }))
-        })),
-        h('button', {
-          type: 'button',
-          className: 'dsh-side-chat-new',
-          'data-dsh-side-chat-new': '',
-          disabled: atLimit,
-          title: atLimit ? t('toast.limit') : t('bar.newTitle'),
-          'aria-label': t('bar.newTitle'),
-          onClick: create,
-        }, t('bar.new')))
-    }
-
     // ---- Right-sidebar tab body --------------------------------------------
     function LoadingState({ t, error }) {
       return h('div', { className: 'dsh-side-chat-state', role: error ? 'alert' : 'status' },
@@ -434,6 +382,11 @@ window.__ModuleLoader__.load({
         }
       }, [reference, quote, sideSessionId, tab.id, tab.navigation.revision, sideChatApi, t])
 
+      // Keep the numbered titles ("侧聊 1/2/3") in sync with the Host list.
+      useEffect(() => {
+        if (!isPage && typeof mainId === 'string') void sideChatApi.refreshList(mainId)
+      }, [isPage, mainId, sideChatApi])
+
       let content
       if (isPage) content = h(SideChatCreator, { mainId, tab, sideChatApi, t })
       else if (error !== null) content = h(LoadingState, { t, error })
@@ -446,7 +399,6 @@ window.__ModuleLoader__.load({
         'data-dsh-side-chat': '',
         'data-dsh-side-chat-session': sideSessionId ?? '',
       },
-        isPage ? null : h(SideChatBar, { mainId, currentSideSessionId: sideSessionId, sideChatApi, t }),
         h('div', { className: 'dsh-side-chat-body' }, content))
     }
 
@@ -454,10 +406,15 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null, props.renderSlot('conversation.session', { view: 'chat' }))
     }
 
-    /** Live chip text: "侧聊 1", "侧聊 2", "侧聊 3" in creation order. */
-    function SideChatTabTitle({ useTabInfo, t }) {
+    /** Live tab title: "侧聊 1", "侧聊 2", "侧聊 3" in creation order. */
+    function SideChatTabTitle({ useTabInfo, sideChatApi, t }) {
       const { tab } = useTabInfo()
       const parsed = parseSideChatAddress(tab.contentId) ?? parseSideChatAddress(tab.navigation.address)
+      useEffect(() => {
+        if (parsed !== undefined && typeof parsed.mainSessionId === 'string') {
+          void sideChatApi.refreshList(parsed.mainSessionId)
+        }
+      }, [parsed?.mainSessionId, sideChatApi])
       const ids = useSideChatList(parsed?.mainSessionId)
       const index = parsed === undefined ? -1 : ids.indexOf(parsed.sideSessionId)
       return h(React.Fragment, null, index >= 0 ? t('tab.titleIndexed', { index: index + 1 }) : t('tab.title'))
@@ -490,24 +447,15 @@ window.__ModuleLoader__.load({
   min-width: 0;
   min-height: 0;
 }
-.dsh-side-chat-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-  min-width: 0;
-}
 .dsh-side-chat-chips {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   min-width: 0;
   flex-wrap: wrap;
 }
-.dsh-side-chat-chip,
-.dsh-side-chat-new {
+.dsh-side-chat-chip {
   padding: 3px 9px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 8px;
@@ -518,30 +466,12 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
   cursor: pointer;
 }
-.dsh-side-chat-chip-active {
-  background: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-primary);
-  opacity: 1;
-  cursor: default;
-}
-.dsh-side-chat-new {
-  margin-left: auto;
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-side-chat-chip:disabled:not(.dsh-side-chat-chip-active),
-.dsh-side-chat-new:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.dsh-side-chat-chip:focus-visible,
-.dsh-side-chat-new:focus-visible {
+.dsh-side-chat-chip:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
 @media (hover: hover) {
-  .dsh-side-chat-chip:not(:disabled):hover,
-  .dsh-side-chat-new:not(:disabled):hover {
+  .dsh-side-chat-chip:hover {
     background: var(--dsw-alias-button-floating-hover);
     color: var(--dsw-alias-label-primary);
   }
@@ -701,16 +631,6 @@ window.__ModuleLoader__.load({
           tab.actions.openResource(sideChatAddress(value.sideSessionId, mainSessionId), { replaceTab: true })
           return value
         },
-        switchSideChat: (mainSessionId, sideSessionId) => {
-          ctx.sidebarRight.openResource(sideChatAddress(sideSessionId, mainSessionId), { kind: SIDE_KIND })
-        },
-        createNewSideChat: async (mainSessionId) => {
-          const value = await callHost('open', { mainSessionId, mode: 'new' })
-          applyOpenResult(value)
-          if (value?.limitReached === true) { showToast(t('toast.limit')); return }
-          if (typeof value?.sideSessionId !== 'string') throw new Error('Host did not return a side session')
-          ctx.sidebarRight.openResource(sideChatAddress(value.sideSessionId, mainSessionId), { kind: SIDE_KIND })
-        },
         openSideChatFromSelection: async (mainSessionId, text) => {
           // Continue the side chat currently on screen when there is one;
           // otherwise add a new side chat while fewer than three exist.
@@ -779,6 +699,7 @@ window.__ModuleLoader__.load({
         name: 'sidebar.right.pane.tab.title',
         key: SIDE_ID,
         locale: NS,
+        inject: () => ({ sideChatApi }),
       }, SideChatTabTitle))
 
       ctx.slots.inject('dsh-side-chat.conversation', () => ctx.slots.register({
